@@ -85,16 +85,21 @@ func ParseStatusline(host string, body []byte, at time.Time) (Statusline, error)
 	if p.SessionID == "" {
 		return Statusline{}, errors.New("no session_id")
 	}
+	// What is in the context now is the input of the last request (current_usage):
+	// total_input_tokens is a session total, not the context size, and does not
+	// match used_percentage, which Claude Code computes from current_usage.
 	cw := p.ContextWindow
-	tokens := cw.TotalInputTokens
-	if tokens <= 0 && cw.CurrentUsage != nil {
-		u := cw.CurrentUsage
+	tokens := 0.0
+	if u := cw.CurrentUsage; u != nil {
 		tokens = u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
 	}
 	pct := 0.0
 	switch {
 	case cw.UsedPercentage != nil:
 		pct = *cw.UsedPercentage
+		if tokens <= 0 && cw.ContextWindowSize > 0 {
+			tokens = pct / 100 * cw.ContextWindowSize
+		}
 	case tokens > 0 && cw.ContextWindowSize > 0:
 		pct = tokens / cw.ContextWindowSize * 100
 	}

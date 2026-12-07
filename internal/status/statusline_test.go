@@ -57,6 +57,15 @@ func TestParseStatusline(t *testing.T) {
 		t.Fatalf("computed pct: %+v", m)
 	}
 
+	// total_input_tokens is a session total: the token count follows current_usage,
+	// so it agrees with used_percentage.
+	m, _ = ParseStatusline("pc", []byte(`{"session_id":"s","context_window":{"total_input_tokens":71000,
+		"context_window_size":1000000,"used_percentage":18,
+		"current_usage":{"input_tokens":2000,"cache_creation_input_tokens":3000,"cache_read_input_tokens":175000}}}`), at)
+	if m.ContextPct != 18 || m.ContextTokens != 180000 {
+		t.Fatalf("tokens vs pct: %+v", m)
+	}
+
 	if _, err := ParseStatusline("pc", []byte(`{"cwd":"/x"}`), at); err == nil {
 		t.Fatal("want error without session_id")
 	}
