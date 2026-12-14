@@ -1135,13 +1135,29 @@ function render(data) {
     hosts.append(el("div", "empty", t("noSessions")));
   }
   if (groupBy === "queue") {
-    // A subagent sits in its parent's lane, under it, unless it needs you itself.
+    // A subagent sits in its parent's lane, under it, unless it needs you itself. The
+    // family's lane is the most urgent of its members': a coordinator that is done while
+    // its subagent still works belongs under "working", not "ready".
     const byKey = new Map(data.sessions.map(s => [s.key, s]));
-    const laneOf = s => {
+    const own = s => LANES.find(l => l.has(s));
+    const follows = s => {
       const p = s.parentKey && byKey.get(s.parentKey);
-      const own = LANES.find(l => l.has(s));
-      if (!p || own.id === "waiting" || own.id === "check") return own;
-      return LANES.find(l => l.has(p));
+      return p && p !== s && own(s).id !== "waiting" && own(s).id !== "check" ? p : null;
+    };
+    const kidsOf = new Map();
+    for (const s of data.sessions) {
+      const p = follows(s);
+      if (p) kidsOf.set(p.key, [...(kidsOf.get(p.key) || []), s]);
+    }
+    const family = (s, seen = new Set()) => {
+      if (seen.has(s.key)) return LANES.indexOf(own(s));
+      seen.add(s.key);
+      return Math.min(LANES.indexOf(own(s)), ...(kidsOf.get(s.key) || []).map(k => family(k, seen)));
+    };
+    const laneOf = s => {
+      let top = s;
+      for (const seen = new Set(); follows(top) && !seen.has(top.key); top = follows(top)) seen.add(top.key);
+      return top === s && follows(s) ? own(s) : LANES[family(top)];
     };
     for (const lane of LANES) {
       const list = data.sessions.filter(s => laneOf(s) === lane);

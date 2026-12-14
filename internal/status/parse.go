@@ -491,6 +491,12 @@ type openCodeData struct {
 	} `json:"form"`
 }
 
+// locatedEvent: OpenCode events that carry the session's own directory. The
+// status and execution events don't, so their directory says nothing.
+func locatedEvent(typ string) bool {
+	return !strings.HasPrefix(typ, "session.execution.") && typ != "session.status" && typ != "session.idle"
+}
+
 var interruptReason = map[string]string{
 	"user":       "przerwane przez Ciebie",
 	"shutdown":   "przerwane: zamknięcie OpenCode",
@@ -527,6 +533,11 @@ func ParseOpenCode(fallbackHost string, body []byte, at time.Time) (Event, error
 	}
 	if ev.ParentID == ev.SessionID {
 		ev.ParentID = ""
+	}
+	if !locatedEvent(p.Type) {
+		// No location of its own: the plugin filled in the directory of the
+		// OpenCode instance that forwarded it, which need not be the session's.
+		ev.Cwd = d.Location.Directory
 	}
 
 	switch p.Type {

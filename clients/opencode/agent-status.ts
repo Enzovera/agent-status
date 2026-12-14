@@ -58,7 +58,9 @@ export default Plugin.define({
       fetch(`${SERVER}/hook/opencode`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ host, directory: directory ?? ctx.location.directory, type, data }),
+        // Only the event's own directory: OpenCode runs a copy of this plugin per
+        // open directory, and that copy's directory need not be the session's.
+        body: JSON.stringify({ host, directory, type, data }),
         signal: AbortSignal.timeout(2000),
       }).catch(() => {})
 

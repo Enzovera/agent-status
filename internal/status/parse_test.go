@@ -191,7 +191,7 @@ func TestParseOpenCodeExtras(t *testing.T) {
 		t.Errorf("created: cwd=%q model=%q", ev.Cwd, ev.Model)
 	}
 	ev = parse(`{"directory":"/fallback","type":"session.idle","data":{"sessionID":"o1"}}`)
-	if ev.Cwd != "/fallback" || ev.Model != "" {
+	if ev.Cwd != "" || ev.Model != "" { // the instance's directory, not the session's
 		t.Errorf("idle: cwd=%q model=%q", ev.Cwd, ev.Model)
 	}
 	ev = parse(`{"type":"session.model.selected","data":{"sessionID":"o1","model":{"id":"gpt-6","providerID":"openai"}}}`)
@@ -288,5 +288,19 @@ func TestParseClaudeSubagentSession(t *testing.T) {
 				t.Errorf("parent-side flags set: %+v", ev)
 			}
 		})
+	}
+}
+
+func TestParseOpenCodeInstanceDirectory(t *testing.T) {
+	at := time.Now()
+	// session.execution.* carry no location: the directory is the forwarding
+	// OpenCode instance's, not the session's.
+	ev, _ := ParseOpenCode("h", []byte(`{"directory":"/other","type":"session.execution.started","data":{"sessionID":"s"}}`), at)
+	if ev.Cwd != "" || ev.State != StateWorking {
+		t.Errorf("execution event = %+v", ev)
+	}
+	ev, _ = ParseOpenCode("h", []byte(`{"directory":"/proj","type":"session.tool.called","data":{"sessionID":"s","name":"read"}}`), at)
+	if ev.Cwd != "/proj" {
+		t.Errorf("tool event cwd = %q", ev.Cwd)
 	}
 }
