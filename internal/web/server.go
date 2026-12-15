@@ -49,6 +49,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions", s.sessions)
 	// DELETE is not a "simple" request, so other sites can't trigger it from a browser.
 	mux.HandleFunc("DELETE /api/sessions", s.remove)
+	// PATCH ?key=…: the user has seen a failed or silent session (Store.Settle).
+	mux.HandleFunc("PATCH /api/sessions", s.settle)
 	// PUT with a JSON body is not a "simple" request either.
 	mux.HandleFunc("PUT /api/hosts", s.renameHost)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -110,11 +112,13 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	list, machines := s.store.List(s.now()), s.machines.List(s.now())
+	status.CutOff(list, machines)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"now":       s.now(),
-		"sessions":  s.store.List(s.now()),
+		"sessions":  list,
 		"hostNames": s.store.HostNames(),
-		"machines":  s.machines.List(s.now()),
+		"machines":  machines,
 	})
 }
 
@@ -153,6 +157,19 @@ func (s *Server) remove(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("sessions removed", "count", n)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(map[string]int{"removed": n})
+}
+
+// settle marks sessions (?key=, repeatable) as seen: failed or silent ones go to idle.
+func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
+	keys := r.URL.Query()["key"]
+	if len(keys) == 0 {
+		http.Error(w, "need key", http.StatusBadRequest)
+		return
+	}
+	n := s.store.Settle(s.now(), keys...)
+	s.log.Info("sessions settled", "count", n)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]int{"settled": n})
 }
 
 // hostOf prefers the name set in the hook URL (?host=), then the client address.

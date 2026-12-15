@@ -201,6 +201,9 @@
   .state small { display: block; font: 11px var(--mono); color: var(--muted); font-weight: 400; }
   .state.waiting { color: var(--signal); }
   .state.error, .state.stale { color: var(--warn); }
+  .state button.settle { display: block; margin: 6px 0 0 auto; padding: 6px 10px; min-height: 32px; font: inherit; font-size: 12px;
+    color: var(--warn); background: transparent; border: 1px solid var(--warn); border-radius: 6px; cursor: pointer; white-space: nowrap; }
+  .state button.settle:disabled { opacity: .5; }
   .state.working { color: var(--ok); }
   .state.idle, .state.ended { color: var(--muted); font-weight: 400; }
 
@@ -415,6 +418,8 @@ const TEXT = {
     tokens: (used, limit) => used + "k z " + limit + "k tokenów",
     lines: (add, del) => "+" + add + " / −" + del + " linii",
     since: t => "od " + t,
+    settle: "Odhacz", settleTitle: "Widziane: przenosi sesję do „Gotowe”. Wróci, jeśli agent znowu coś zgłosi",
+    settleFailed: "Nie udało się odhaczyć sesji",
     remove: "Usuń z listy", removeTitle: "Sesja wróci, jeśli agent wyśle kolejne zdarzenie",
     renameMachine: "Zmień nazwę maszyny", renameTitle: h => "Nazwa widoczna na tej stronie dla maszyny " + h,
     removeFailed: "Nie udało się usunąć sesji",
@@ -488,6 +493,8 @@ const TEXT = {
     tokens: (used, limit) => used + "k of " + limit + "k tokens",
     lines: (add, del) => "+" + add + " / −" + del + " lines",
     since: t => "for " + t,
+    settle: "Dismiss", settleTitle: "Seen: moves the session to \"Ready\". It comes back if the agent reports again",
+    settleFailed: "Could not dismiss the session",
     remove: "Remove from the list", removeTitle: "The session comes back if the agent sends another event",
     renameMachine: "Rename the machine", renameTitle: h => "Name shown on this page for the machine " + h,
     removeFailed: "Could not remove the session",
@@ -547,7 +554,7 @@ const SERVER_EN = [
   ["plan do akceptacji", "plan awaiting approval"], ["zrobione: ", "done: "],
   ["kompaktuje kontekst", "compacting context"], ["kontekst skompaktowany", "context compacted"],
   ["skończył", "finished"], ["ponawia ", "retrying "],
-  ["przerwane przez Ciebie", "interrupted by you"], ["przerwane: zamknięcie OpenCode", "interrupted: OpenCode shut down"],
+  ["przerwane przez Ciebie", "interrupted by you"], ["przerwane: komputer był offline", "interrupted: the computer was offline"], ["przerwane: zamknięcie OpenCode", "interrupted: OpenCode shut down"],
   ["przerwane: nowe polecenie", "interrupted: new prompt"], ["przerwane: brak aktywności", "interrupted: inactivity"],
   ["przerwane: ", "interrupted: "], ["przerwane", "interrupted"],
   ["limit: wznowiono automatycznie", "limit: resumed automatically"],
@@ -641,6 +648,14 @@ const RANGES = {
   "12h": { ms: 12 * HOUR, step: 2 * HOUR },
 };
 // Queue lanes, most urgent first.
+// A failed or silent subagent whose parent has gone on since: the parent dealt with it.
+function handledByParent(s, sessions) {
+  if (!s.parentKey || !(s.state === "error" || s.stale)) return false;
+  const p = sessions.find(x => x.key === s.parentKey);
+  return !!p && Date.parse(p.updatedAt) > Date.parse(s.updatedAt);
+}
+const needsCheck = (s, sessions) => (s.state === "error" || (s.stale && s.state !== "ended")) && !handledByParent(s, sessions);
+
 const LANES = [
   { id: "waiting", has: s => s.state === "waiting" },
   { id: "check", has: s => s.state === "error" || s.stale },
@@ -860,6 +875,17 @@ function setShowEnded(v) {
 }
 document.getElementById("show-ended").addEventListener("click", () => setShowEnded(!showEnded));
 
+async function settleSession(key) {
+  try {
+    const r = await fetch("/api/sessions?key=" + encodeURIComponent(key), { method: "PATCH" });
+    if (!r.ok) throw new Error(r.status);
+  } catch {
+    alert(t("settleFailed"));
+  }
+  lastSig = "";
+  tick();
+}
+
 async function removeSessions(query) {
   try {
     const r = await fetch("/api/sessions?" + query, { method: "DELETE" });
@@ -942,6 +968,14 @@ function row(s, now, nested) {
   // Waiting, failed or done: how long it has been like that. Working: when it last reported,
   // which is what tells a busy session from a silent one.
   st.append(SINCE[cls] ? ageEl("small", since(s), now, t("for")) : ageEl("small", s.updatedAt, now, "", t("ago")));
+  if (lastData && needsCheck(s, lastData.sessions)) {
+    // Nothing to do about it here but take note: one tap moves it out of "to check".
+    const ok = el("button", "settle", "✓ " + t("settle"));
+    ok.type = "button";
+    ok.dataset.settle = s.key;
+    ok.title = t("settleTitle");
+    st.append(ok);
+  }
 
   head.append(who, trk, st);
   r.append(head);
@@ -1048,7 +1082,7 @@ function section(name, count, list, now, cls, host, longestFirst, foldKey) {
   }
   const top = sorted.filter(s => !(s.parentKey && keys.has(s.parentKey)));
   // Subagents that are done fold into one line after a minute; open ones stay out.
-  const done = c => (c.state === "ended" || c.state === "idle") && !expanded.has(c.key) && now - Date.parse(since(c)) > MIN;
+  const done = c => (c.state === "ended" || c.state === "idle" || handledByParent(c, list)) && !expanded.has(c.key) && now - Date.parse(since(c)) > MIN;
   const withKids = s => {
     const all = kids.get(s.key) || [];
     const gone = all.filter(done);
@@ -1142,7 +1176,8 @@ function render(data) {
     const own = s => LANES.find(l => l.has(s));
     const follows = s => {
       const p = s.parentKey && byKey.get(s.parentKey);
-      return p && p !== s && own(s).id !== "waiting" && own(s).id !== "check" ? p : null;
+      const o = own(s).id;
+      return p && p !== s && o !== "waiting" && (o !== "check" || handledByParent(s, data.sessions)) ? p : null;
     };
     const kidsOf = new Map();
     for (const s of data.sessions) {
@@ -1152,7 +1187,9 @@ function render(data) {
     const family = (s, seen = new Set()) => {
       if (seen.has(s.key)) return LANES.indexOf(own(s));
       seen.add(s.key);
-      return Math.min(LANES.indexOf(own(s)), ...(kidsOf.get(s.key) || []).map(k => family(k, seen)));
+      // A subagent failure the parent has gone on from follows it but doesn't pull it along.
+      const kids = (kidsOf.get(s.key) || []).filter(k => !handledByParent(k, data.sessions));
+      return Math.min(LANES.indexOf(own(s)), ...kids.map(k => family(k, seen)));
     };
     const laneOf = s => {
       let top = s;
@@ -1193,7 +1230,7 @@ function render(data) {
 // Frame around the screen and the big line on top: what needs you, readable at a glance.
 function alarm(sessions) {
   const waiting = sessions.filter(s => s.state === "waiting");
-  const check = sessions.filter(s => s.state === "error" || (s.stale && s.state !== "ended"));
+  const check = sessions.filter(s => needsCheck(s, sessions));
   const list = waiting.length ? waiting : check;
   document.body.classList.toggle("alarm-waiting", waiting.length > 0);
   document.body.classList.toggle("alarm-check", !waiting.length && check.length > 0);
@@ -1295,6 +1332,12 @@ window.addEventListener("online", tick);
 // One delegated listener: rows are rebuilt whenever the data changes.
 const hostsRoot = document.getElementById("hosts");
 hostsRoot.addEventListener("click", e => {
+  const ok = e.target.closest("[data-settle]");
+  if (ok) {
+    ok.disabled = true;
+    settleSession(ok.dataset.settle);
+    return;
+  }
   const rm = e.target.closest("[data-remove]");
   if (rm) {
     expanded.delete(rm.dataset.remove);
@@ -1319,7 +1362,7 @@ hostsRoot.addEventListener("click", e => {
 });
 hostsRoot.addEventListener("keydown", e => {
   const head = e.target.closest(".head");
-  if (!head || (e.key !== "Enter" && e.key !== " ")) return;
+  if (!head || e.target.closest("button") || (e.key !== "Enter" && e.key !== " ")) return;
   e.preventDefault();
   toggle(head.dataset.key);
 });

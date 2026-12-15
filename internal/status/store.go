@@ -868,3 +868,51 @@ func projectName(cwd string) string {
 	}
 	return clean[strings.LastIndexAny(clean, `/\`)+1:]
 }
+
+// Settle marks the given sessions as seen: one that failed or stopped reporting
+// mid-work goes to idle, keeping what it last said. It returns how many changed.
+// A session that reports again takes its new state as usual.
+func (s *Store) Settle(now time.Time, keys ...string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, k := range keys {
+		sess := s.sessions[k]
+		if sess == nil || (sess.State != StateError && sess.State != StateWorking) {
+			continue
+		}
+		sess.State = StateIdle
+		sess.WaitFor = ""
+		sess.Subagents = nil
+		sess.UpdatedAt = now
+		sess.addTimeline(now)
+		n++
+	}
+	if n > 0 {
+		s.dirty = true
+	}
+	return n
+}
+
+// CutOff shows a session that stopped reporting while working as interrupted when
+// its machine has gone offline since: an agent on a closed laptop never says it
+// stopped, and no one has anything to check there. Machines without a heartbeat
+// are left alone.
+func CutOff(sessions []Session, machines []Machine) {
+	byHost := make(map[string]Machine, len(machines))
+	for _, m := range machines {
+		byHost[m.Host] = m
+	}
+	for i := range sessions {
+		s := &sessions[i]
+		m, ok := byHost[s.Host]
+		if !s.Stale || !ok || (m.Online && !m.FirstBeat.After(s.UpdatedAt)) {
+			continue
+		}
+		s.Stale = false
+		s.State = StateIdle
+		s.Detail = "przerwane: komputer był offline"
+		s.Subagents = nil
+		s.Timeline = append(s.Timeline, StateChange{At: s.UpdatedAt, State: StateIdle})
+	}
+}

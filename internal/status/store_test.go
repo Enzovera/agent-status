@@ -780,3 +780,45 @@ func TestClaudeSubagentTitles(t *testing.T) {
 		t.Errorf("main: launches %+v task %q prompts %d", main.Launches, main.Task, main.Prompts)
 	}
 }
+
+func TestSettle(t *testing.T) {
+	st, _ := NewStore("")
+	t0 := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	st.Apply(Event{Agent: "opencode", Host: "mac", SessionID: "e", State: StateError, Detail: "Provider returned error", At: t0})
+	st.Apply(Event{Agent: "opencode", Host: "mac", SessionID: "w", State: StateWaiting, Detail: "zgoda", At: t0})
+	if n := st.Settle(t0.Add(time.Hour), "opencode/mac/e", "opencode/mac/w", "nope"); n != 1 {
+		t.Fatalf("settled %d, want 1 (a waiting session is not settled)", n)
+	}
+	for _, s := range st.List(t0.Add(time.Hour)) {
+		if s.SessionID == "e" && (s.State != StateIdle || s.Detail != "Provider returned error") {
+			t.Errorf("settled error = %s %q", s.State, s.Detail)
+		}
+		if s.SessionID == "w" && s.State != StateWaiting {
+			t.Errorf("waiting session changed to %s", s.State)
+		}
+	}
+}
+
+func TestCutOff(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC)
+	list := []Session{
+		{Host: "mac", State: StateWorking, Stale: true, UpdatedAt: t0},     // laptop closed, back in the morning
+		{Host: "pc", State: StateWorking, Stale: true, UpdatedAt: t0},      // online the whole time: a real hang
+		{Host: "off", State: StateWorking, Stale: true, UpdatedAt: t0},     // still offline
+		{Host: "unknown", State: StateWorking, Stale: true, UpdatedAt: t0}, // no heartbeat
+	}
+	CutOff(list, []Machine{
+		{Host: "mac", Online: true, FirstBeat: t0.Add(10 * time.Hour)},
+		{Host: "pc", Online: true, FirstBeat: t0.Add(-time.Hour)},
+		{Host: "off", Online: false, FirstBeat: t0.Add(-time.Hour)},
+	})
+	want := []bool{true, false, true, false}
+	for i, s := range list {
+		if cut := s.State == StateIdle && !s.Stale; cut != want[i] {
+			t.Errorf("%s: cut off = %v, want %v", s.Host, cut, want[i])
+		}
+	}
+	if tl := list[0].Timeline; len(tl) != 1 || !tl[0].At.Equal(t0) {
+		t.Errorf("timeline = %+v, want idle from the last report", tl)
+	}
+}
