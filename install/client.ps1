@@ -1,9 +1,9 @@
-# agent-status client installer for Windows (Claude Code hooks + OpenCode plugin).
+# agent-status client installer for Windows (Claude Code hooks, OpenCode plugin, oh-my-pi extension).
 #
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Enzovera/agent-status/main/install/client.ps1))) -Server 192.168.1.10
 #
 # Options: -Server ADDR (IP, host or host:port), -Name NAME (default: computer name),
-#          -SkipClaude, -SkipOpenCode, -SkipHeartbeat, -SkipSkill, -SkipStatusline, -Uninstall,
+#          -SkipClaude, -SkipOpenCode, -SkipOmp, -SkipHeartbeat, -SkipSkill, -SkipStatusline, -Uninstall,
 #          -Ref REF (default: main).
 #
 # Statusline: with Claude Code, settings.json "statusLine" runs ~/.claude/agent-status/
@@ -27,6 +27,7 @@ param(
     [string]$Name = $env:COMPUTERNAME,
     [switch]$SkipClaude,
     [switch]$SkipOpenCode,
+    [switch]$SkipOmp,
     [switch]$SkipHeartbeat,
     [switch]$SkipSkill,
     [switch]$SkipStatusline,
@@ -107,6 +108,25 @@ function Install-OpenCode {
     $src = $src.Replace('process.env.AGENT_STATUS_HOST ?? hostname()', "process.env.AGENT_STATUS_HOST ?? $(ConvertTo-Json $Name)")
     [IO.File]::WriteAllText($path, $src, (New-Object Text.UTF8Encoding $false))
     Write-Host "OpenCode: plugin written to $path"
+}
+
+# oh-my-pi auto-loads extensions from the agent directory (default ~/.omp/agent;
+# PI_CODING_AGENT_DIR overrides it in the default profile).
+function Install-Omp {
+    $agentDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { Join-Path $HOME ".omp\agent" }
+    $dir = Join-Path $agentDir "extensions"
+    $path = Join-Path $dir "agent-status.ts"
+    if ($Uninstall) {
+        if (Test-Path $path) { Remove-Item $path; Write-Host "oh-my-pi: removed $path" }
+        return
+    }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $src = (Invoke-WebRequest -UseBasicParsing "$Repo/clients/omp/agent-status.ts").Content
+    if ($src -is [byte[]]) { $src = [Text.Encoding]::UTF8.GetString($src) }
+    $src = $src.Replace('"http://SERVER:7777"', "`"$Server`"")
+    $src = $src.Replace('process.env.AGENT_STATUS_HOST ?? hostname()', "process.env.AGENT_STATUS_HOST ?? $(ConvertTo-Json $Name)")
+    [IO.File]::WriteAllText($path, $src, (New-Object Text.UTF8Encoding $false))
+    Write-Host "oh-my-pi: extension written to $path"
 }
 
 $SkillName = "agent-flow-review"
@@ -277,12 +297,14 @@ function Install-Heartbeat {
 }
 
 $claude = -not $SkipClaude -and ((Test-Path (Join-Path $HOME ".claude")) -or (Get-Command claude -ErrorAction SilentlyContinue))
+$omp = -not $SkipOmp -and ((Test-Path (Join-Path $HOME ".omp")) -or (Get-Command omp -ErrorAction SilentlyContinue))
 $opencode = -not $SkipOpenCode -and ((Test-Path (Join-Path $HOME ".config\opencode")) -or (Get-Command opencode -ErrorAction SilentlyContinue))
 
 if ($claude) { Install-Claude } else { Write-Host "Claude Code: skipped (not found)" }
 if ($claude -and -not $SkipSkill) { Install-Skill }
 elseif ($claude) { Write-Host "Skill: skipped (-SkipSkill)" }
 if ($opencode) { Install-OpenCode } else { Write-Host "OpenCode: skipped (not found)" }
+if ($omp) { Install-Omp } else { Write-Host "oh-my-pi: skipped (not found)" }
 if (-not $SkipHeartbeat) { Install-Heartbeat } else { Write-Host "Heartbeat: skipped (-SkipHeartbeat)" }
 
 if (-not $Uninstall) {
@@ -297,5 +319,5 @@ if (-not $Uninstall) {
     } catch {
         Write-Warning "Server $Server does not respond. Check the address and the firewall on the server (TCP port)."
     }
-    Write-Host "Done. New sessions will show up as '$Name'. Restart open Claude Code / OpenCode sessions."
+    Write-Host "Done. New sessions will show up as '$Name'. Restart open Claude Code / OpenCode / omp sessions."
 }

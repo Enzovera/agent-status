@@ -42,6 +42,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hook/claude", s.hook(status.ParseClaude))
 	mux.HandleFunc("POST /hook/opencode", s.hook(status.ParseOpenCode))
+	mux.HandleFunc("POST /hook/omp", s.hook(status.ParseOMP))
 	// Claude Code's statusLine JSON: context window use and cost (statusline.go).
 	mux.HandleFunc("POST /hook/statusline", s.statusline)
 	// Sent every minute by each client machine (the installer sets it up).

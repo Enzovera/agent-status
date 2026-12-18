@@ -1,11 +1,11 @@
 # agent-status
 
-A view of Claude Code and OpenCode session status from many machines on the local network. Read-only: agents send events, and the server shows a page with the state of each session (working / waiting for you / error / done). It does not take over or block any session.
+A view of Claude Code, OpenCode and oh-my-pi (`omp`) session status from many machines on the local network. Read-only: agents send events, and the server shows a page with the state of each session (working / waiting for you / error / done). It does not take over or block any session.
 
 Two parts:
 
 - **server** — one program on a single always-on machine in the LAN; it collects events and serves the page,
-- **clients** — every machine that runs Claude Code or OpenCode; you install nothing beyond a config entry (HTTP hooks in Claude Code, a small plugin in OpenCode).
+- **clients** — every machine that runs Claude Code, OpenCode or oh-my-pi; you install nothing beyond a config entry (HTTP hooks in Claude Code, a small plugin in OpenCode, a small extension in oh-my-pi).
 
 ## 1. Server
 
@@ -89,6 +89,7 @@ Options:
 | `-Name NAME` | `--name NAME` | machine name on the page (default: computer name) |
 | `-SkipClaude` | `--skip-claude` | leave Claude Code alone |
 | `-SkipOpenCode` | `--skip-opencode` | leave OpenCode alone |
+| `-SkipOmp` | `--skip-omp` | leave oh-my-pi alone |
 | `-SkipHeartbeat` | `--skip-heartbeat` | leave the heartbeat alone (the machine will not be shown as online/offline) |
 | `-SkipSkill` | `--skip-skill` | do not install / remove the `/agent-flow-review` skill |
 | `-SkipStatusline` | `--skip-statusline` | leave the Claude Code statusline alone (no context use or cost on the page) |
@@ -112,6 +113,8 @@ The hooks are of type `http` with a 2 s timeout; when the server is down, Claude
 
 **OpenCode:** copy [`clients/opencode/agent-status.ts`](clients/opencode/agent-status.ts) to `~/.config/opencode/plugins/` and replace `SERVER` (or set the `AGENT_STATUS_URL` variable). The machine name is `hostname()`, overridden by `AGENT_STATUS_HOST`.
 
+**oh-my-pi:** copy [`clients/omp/agent-status.ts`](clients/omp/agent-status.ts) to `~/.omp/agent/extensions/` (with `omp --profile NAME`: `~/.omp/profiles/NAME/agent/extensions/`) and replace `SERVER` (or set `AGENT_STATUS_URL`). The machine name works as in OpenCode.
+
 ## What is sent
 
 Claude Code sends the full hook data (including prompts and tool arguments) — the server keeps only what the page shows: directory, prompt, last reply, model, tool name and a short description. The data goes only to your server in the LAN.
@@ -126,15 +129,17 @@ The OpenCode plugin is for OpenCode 2.x (`@opencode/plugin`, the `Plugin.define`
 
 OpenCode 1.x has a different plugin format and this plugin will not work there.
 
+The oh-my-pi extension (`pi.on(...)` handlers, `@oh-my-pi/pi-coding-agent`) sends the same kinds of data to `/hook/omp`: the session name, model and directory, the prompt (`before_agent_start`), the end of the turn with the last reply or its error (`agent_end`), tool calls (`tool_execution_start`/`end`, with the same argument keys as OpenCode), tool approvals (`tool_approval_requested`/`resolved`), the `ask` form, compactions and retries. omp runs the extension again in every subagent session (`task` tool, eval `agent()`, `/tan` clones); those report as sessions of their own with the agent's registry id and its parent's, and the server links them to the parent's session. Reply texts and prompts are cut to 4000 characters.
+
 ## States
 
-| State | Claude Code | OpenCode |
-|---|---|---|
-| working | `UserPromptSubmit`, `PreToolUse` | `session.execution.started`, `session.tool.called`, `session.status` busy/retry, `permission.replied`, `form.replied`/`cancelled` |
-| waiting for you | `PermissionRequest`, `Notification` (permission_prompt, agent_needs_input, elicitation) | `permission.asked`, `form.created` |
-| done | `Stop`, `Notification` idle_prompt | `session.created`, `session.execution.succeeded`/`interrupted`, `session.idle`, `session.status` idle |
-| error | `StopFailure` | `session.execution.failed` |
-| finished | `SessionEnd` | `session.deleted` |
+| State | Claude Code | OpenCode | oh-my-pi |
+|---|---|---|---|
+| working | `UserPromptSubmit`, `PreToolUse` | `session.execution.started`, `session.tool.called`, `session.status` busy/retry, `permission.replied`, `form.replied`/`cancelled` | `before_agent_start`, `agent_start`, `tool_execution_start`, end of the awaited approval or `ask` |
+| waiting for you | `PermissionRequest`, `Notification` (permission_prompt, agent_needs_input, elicitation) | `permission.asked`, `form.created` | `tool_approval_requested`, the `ask` tool |
+| done | `Stop`, `Notification` idle_prompt | `session.created`, `session.execution.succeeded`/`interrupted`, `session.idle`, `session.status` idle | `session_start`, `agent_end` (also when background subagents may wake it later) |
+| error | `StopFailure` | `session.execution.failed` | `agent_end` with stop reason `error` |
+| finished | `SessionEnd` | `session.deleted` | `session_shutdown` |
 
 Claude Code does not report the approval itself or the answer to a question, so a session waiting for approval or an answer goes back to "working" when the same tool finishes (`PostToolUse`/`PostToolUseFailure`) — or earlier, with the next tool. Tools of subagents running in the background do not do this.
 

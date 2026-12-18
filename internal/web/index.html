@@ -638,7 +638,7 @@ for (const id of ["clear-ended", "fullscreen"]) document.getElementById(id).addE
 // State names: full (legend, tooltips, history) and short (the state column).
 const LABEL = st => TEXT.pl["st." + st] ? t("st." + st) : st;
 const SHORT = st => st === "waiting" ? t("short.waiting") : LABEL(st);
-const AGENT = { claude: "Claude Code", opencode: "OpenCode" };
+const AGENT = { claude: "Claude Code", opencode: "OpenCode", omp: "oh-my-pi" };
 const MIN = 60e3, HOUR = 60 * MIN;
 // Window width and grid step of the strips.
 const RANGES = {

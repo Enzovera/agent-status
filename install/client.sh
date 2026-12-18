@@ -1,10 +1,11 @@
 #!/bin/sh
-# agent-status client installer for macOS / Linux (Claude Code hooks + OpenCode plugin).
+# agent-status client installer for macOS / Linux (Claude Code hooks, OpenCode plugin,
+# oh-my-pi extension).
 #
 #   curl -fsSL https://raw.githubusercontent.com/Enzovera/agent-status/main/install/client.sh | sh -s -- --server 192.168.1.10
 #
 # Options: --server ADDR (IP, host or host:port), --name NAME (default: hostname),
-#          --skip-claude, --skip-opencode, --skip-heartbeat, --skip-skill, --skip-statusline,
+#          --skip-claude, --skip-opencode, --skip-omp, --skip-heartbeat, --skip-skill, --skip-statusline,
 #          --uninstall, --ref REF (default: main).
 # Re-running replaces the previous agent-status entries. Needs python3 or node to edit JSON.
 #
@@ -29,6 +30,7 @@ NAME="$(hostname 2>/dev/null || uname -n)"
 NAME="${NAME%%.*}"
 SKIP_CLAUDE=0
 SKIP_OPENCODE=0
+SKIP_OMP=0
 SKIP_HEARTBEAT=0
 SKIP_SKILL=0
 SKIP_STATUSLINE=0
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
     --name) NAME="$2"; shift 2 ;;
     --skip-claude) SKIP_CLAUDE=1; shift ;;
     --skip-opencode) SKIP_OPENCODE=1; shift ;;
+    --skip-omp) SKIP_OMP=1; shift ;;
     --skip-heartbeat) SKIP_HEARTBEAT=1; shift ;;
     --skip-skill) SKIP_SKILL=1; shift ;;
     --skip-statusline) SKIP_STATUSLINE=1; shift ;;
@@ -260,6 +263,27 @@ install_opencode() {
   echo "OpenCode: plugin written to $path"
 }
 
+# oh-my-pi auto-loads extensions from the agent directory (default ~/.omp/agent;
+# PI_CODING_AGENT_DIR overrides it in the default profile).
+install_omp() {
+  dir="${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}/extensions"
+  path="$dir/agent-status.ts"
+  if [ "$UNINSTALL" = 1 ]; then
+    [ -f "$path" ] && rm "$path" && echo "oh-my-pi: removed $path"
+    return 0
+  fi
+  mkdir -p "$dir"
+  tmp="$(mktemp)"
+  curl -fsSL "$REPO/clients/omp/agent-status.ts" -o "$tmp"
+  esc_server=$(printf '%s' "$SERVER" | sed 's/[\/&|]/\\&/g')
+  esc_name=$(printf '%s' "$NAME" | sed -e 's/[\\"]/\\&/g' | sed -e 's/[\\&|]/\\&/g')
+  sed -e "s|\"http://SERVER:7777\"|\"$esc_server\"|" \
+      -e "s|process.env.AGENT_STATUS_HOST ?? hostname()|process.env.AGENT_STATUS_HOST ?? \"$esc_name\"|" \
+      "$tmp" > "$path"
+  rm -f "$tmp"
+  echo "oh-my-pi: extension written to $path"
+}
+
 SKILL_NAME="agent-flow-review"
 
 # From a local checkout (sh install/client.sh) the template next to the script is used;
@@ -455,6 +479,11 @@ if [ "$SKIP_OPENCODE" = 0 ] && { [ -d "$HOME/.config/opencode" ] || command -v o
 else
   echo "OpenCode: skipped (not found)"
 fi
+if [ "$SKIP_OMP" = 0 ] && { [ -d "$HOME/.omp" ] || command -v omp >/dev/null 2>&1; }; then
+  install_omp
+else
+  echo "oh-my-pi: skipped (not found)"
+fi
 if [ "$SKIP_HEARTBEAT" = 0 ]; then
   install_heartbeat || echo "WARNING: could not set up the heartbeat." >&2
 else
@@ -471,5 +500,5 @@ if [ "$UNINSTALL" = 0 ]; then
   else
     echo "WARNING: server $SERVER does not respond. Check the address and the firewall on the server (TCP port)." >&2
   fi
-  echo "Done. New sessions will show up as '$NAME'. Restart open Claude Code / OpenCode sessions."
+  echo "Done. New sessions will show up as '$NAME'. Restart open Claude Code / OpenCode / omp sessions."
 fi

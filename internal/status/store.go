@@ -91,6 +91,11 @@ type Event struct {
 	// ParentID is the session (same agent and host) that started this one as
 	// a subagent; OpenCode runs its subagents as child sessions.
 	ParentID string
+	// AgentRef names the agent that sent the event where the agent knows no
+	// session ids of others (oh-my-pi: process and registry id); ParentRef names
+	// the agent that spawned it. The store maps refs it has seen to sessions.
+	AgentRef  string
+	ParentRef string
 }
 
 // HistoryEntry is one meaningful event in a session's recent past.
@@ -238,6 +243,8 @@ type Store struct {
 	// outlives the session, so a session resumed after it expired (its cost
 	// keeps growing from where it was) is not archived twice.
 	logged map[string]metricsMark
+	// agents maps an Event.AgentRef to the session id it was last seen with.
+	agents map[string]string
 	dirty  bool
 }
 
@@ -324,6 +331,7 @@ func (s *Store) Apply(ev Event) (rec Record, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.resolveAgent(&ev)
 	sess, known := s.sessions[key]
 	if !known && ev.State == StateEnded && ev.ParentID != "" {
 		// The end of something never seen (Claude Code's internal agents stop
@@ -914,5 +922,29 @@ func CutOff(sessions []Session, machines []Machine) {
 		s.Detail = "przerwane: komputer był offline"
 		s.Subagents = nil
 		s.Timeline = append(s.Timeline, StateChange{At: s.UpdatedAt, State: StateIdle})
+	}
+}
+
+const maxAgentRefs = 5000
+
+// resolveAgent remembers which session an agent reports from and turns the
+// event's ParentRef into the parent's session id. An agent reporting from its
+// parent's own session (an omp advisor) is not a subagent session.
+func (s *Store) resolveAgent(ev *Event) {
+	if ev.AgentRef != "" {
+		if s.agents == nil || len(s.agents) >= maxAgentRefs {
+			s.agents = map[string]string{}
+		}
+		s.agents[ev.AgentRef] = ev.SessionID
+	}
+	if ev.ParentID != "" || ev.ParentRef == "" {
+		return
+	}
+	switch id := s.agents[ev.ParentRef]; id {
+	case "":
+	case ev.SessionID:
+		ev.Subagent = ""
+	default:
+		ev.ParentID = id
 	}
 }
